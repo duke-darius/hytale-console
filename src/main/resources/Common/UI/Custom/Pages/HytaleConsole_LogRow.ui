@@ -1,7 +1,22 @@
-Group #Row {
+Button #RowButton {
   Anchor: (Top: 0, Left: 0, Right: 0);
-  Padding: (Left: 4, Right: 4, Top: 2, Bottom: 2);
+  Padding: (Right: 4, Top: 2, Bottom: 2);
   LayoutMode: Left;
+  Background: (Color: #000000(0.0));
+  Style: (
+    Hovered: (Background: #1a2230(0.6)),
+    Pressed: (Background: #1f2a3a(0.8))
+  );
+
+  Group #RowSelectedIndicator {
+    Anchor: (Width: 4, Top: 0, Bottom: 0);
+    Background: (Color: #4da3ff(0.9));
+    Visible: false;
+  }
+
+  Group {
+    Anchor: (Width: 4);
+  }
 
   Label #RowPrefix {
     Text: "";

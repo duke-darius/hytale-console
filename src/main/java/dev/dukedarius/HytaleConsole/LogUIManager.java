@@ -26,6 +26,7 @@ import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.LogRecord;
 
 public class LogUIManager {
@@ -46,6 +47,7 @@ public class LogUIManager {
     private final CopyOnWriteArrayList<LogUIPage> pages = new CopyOnWriteArrayList<>();
     private final ArrayDeque<LogRow> rows = new ArrayDeque<>();
     private final Set<String> loggerNames = new ConcurrentSkipListSet<>();
+    private final AtomicLong nextRowId = new AtomicLong();
     private ScheduledFuture<Void> refreshTask;
 
     public LogUIManager(@Nonnull CopyOnWriteArrayList<LogRecord> logQueue) {
@@ -249,6 +251,7 @@ public class LogUIManager {
     }
 
     private LogRow formatRow(@Nonnull LogRecord r) {
+        String id = Long.toString(nextRowId.incrementAndGet());
         String time = TIME_FMT.format(Instant.ofEpochMilli(r.getMillis()));
         String logger = r.getLoggerName() != null ? r.getLoggerName() : "Log";
         String msg = r.getMessage() != null ? r.getMessage() : "";
@@ -257,7 +260,7 @@ public class LogUIManager {
         String prefix = "[" + time + "][" + level + "]";
         String loggerPart = "[" + logger + "]";
         String suffix = " " + msg;
-        return new LogRow(prefix, loggerPart, logger, levelValue, suffix, levelColor(r));
+        return new LogRow(id, prefix, loggerPart, logger, levelValue, suffix, levelColor(r));
     }
 
     public void pageDismissed(LogUIPage logUIPage) {
