@@ -1,7 +1,7 @@
 $C = "../Common.ui";
 
 Group {
-  Anchor: (Left: 10, Top: 10, Right: 10, Height: 600);
+  Anchor: (Left: 10, Top: 10, Right: 10, Height: 630);
   Background: (Color: #0a0f17);
   Padding: (Left: 4, Right: 4, Top: 4, Bottom: 4);
   LayoutMode: Top;
@@ -58,7 +58,7 @@ Group {
 
   Group #SelectedLineBox {
     LayoutMode: Top;
-    Anchor: (Bottom: 8);
+    Anchor: (Bottom: 4);
 
     Group {
       LayoutMode: Left;
@@ -83,12 +83,12 @@ Group {
       AutoGrow: false;
       Padding: (Horizontal: 10, Vertical: 6);
       Anchor: (Left: 0, Right: 0, Height: 54);
-      PlaceholderText: "click log lines to add/remove...";
+      PlaceholderText: "Left-click to select a single line. Right-click to add to selection, Double right-click and drag to select multiple";
     }
   }
 
   Group #LogBox {
-    Anchor: (Height: 460, Left: 0, Right: 0);
+    Anchor: (Left: 0, Right: 0);
     Background: (Color: #0f1624);
     FlexWeight: 1;
     LayoutMode: TopScrolling;

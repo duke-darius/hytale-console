@@ -8,16 +8,20 @@ import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime;
 import com.hypixel.hytale.protocol.packets.interface_.CustomUIEventBindingType;
 import com.hypixel.hytale.server.core.entity.entities.player.pages.InteractiveCustomUIPage;
 import com.hypixel.hytale.server.core.ui.DropdownEntryInfo;
-import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder;
 import com.hypixel.hytale.server.core.ui.builder.EventData;
+import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder;
 import com.hypixel.hytale.server.core.ui.builder.UIEventBuilder;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
-import java.util.LinkedHashSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData> {
     private static final String LAYOUT = "Pages/HytaleConsole_Logs.ui";
@@ -28,6 +32,11 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
     private static final String SEL_TEXT_FILTER_INPUT = "#LogTextFilter";
     private static final String SEL_SELECTED_LINE_INPUT = "#SelectedLine";
     private static final String SEL_CLEAR_SELECTION_BUTTON = "#ClearSelectionButton";
+    private static final String SEL_ROW_SELECTED_INDICATOR = "#RowSelectedIndicator";
+    private static final String ACTION_SELECT_SINGLE = "SelectSingle";
+    private static final String ACTION_TOGGLE = "Toggle";
+    private static final String ACTION_DRAG_ENTER = "DragEnter";
+    private static final long DOUBLE_RIGHT_CLICK_MS = 350L;
     private final LogUIManager manager;
     private final long createdAtMs = System.currentTimeMillis();
     @Nonnull
@@ -37,7 +46,12 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
     @Nonnull
     private String textFilter = "";
     @Nonnull
-    private final LinkedHashSet<String> selectedLines = new LinkedHashSet<>();
+    private final LinkedHashMap<String, String> selectedLines = new LinkedHashMap<>();
+    private final Map<String, Integer> rowIndexById = new HashMap<>();
+    private final Set<String> dragVisited = new HashSet<>();
+    private boolean dragToggleActive = false;
+    private long lastRightClickAtMs = 0L;
+    private String lastRightClickRowId = null;
 
     public LogUIPage(@Nonnull PlayerRef playerRef, @Nonnull LogUIManager manager) {
         super(playerRef, CustomPageLifetime.CanDismissOrCloseThroughInteraction, LogUIEventData.CODEC);
@@ -70,7 +84,7 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
 
         // Initialize the log rows.
         commandBuilder.clear(SEL_LOG_BOX);
-        java.util.List<LogRow> rows = manager.getRowSnapshot(loggerFilter, minLevelFilter, textFilter);
+        List<LogRow> rows = manager.getRowSnapshot(loggerFilter, minLevelFilter, textFilter);
         for (int i = 0; i < rows.size(); i++) {
             LogRow row = rows.get(i);
             commandBuilder.append(SEL_LOG_BOX, ROW_UI);
@@ -81,14 +95,16 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
             commandBuilder.set(selector + "#RowSuffix.Text", row.suffix);
             commandBuilder.set(selector + "#RowPrefix.Style.TextColor", row.colorHex);
             commandBuilder.set(selector + "#RowSuffix.Style.TextColor", row.colorHex);
+            commandBuilder.set(selector + SEL_ROW_SELECTED_INDICATOR + ".Visible", selectedLines.containsKey(row.id));
             bindRowEvent(eventBuilder, rowSelector, row);
         }
+        cacheRowIndices(rows);
 
         // Event bindings.
         bindStaticEvents(eventBuilder);
     }
 
-    public void updateRows(@Nonnull java.util.List<LogRow> rows) {
+    public void updateRows(@Nonnull List<LogRow> rows) {
         UICommandBuilder b = new UICommandBuilder();
         UIEventBuilder eventBuilder = new UIEventBuilder();
         b.clear(SEL_LOG_BOX);
@@ -102,8 +118,10 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
             b.set(selector + "#RowSuffix.Text", row.suffix);
             b.set(selector + "#RowPrefix.Style.TextColor", row.colorHex);
             b.set(selector + "#RowSuffix.Style.TextColor", row.colorHex);
+            b.set(selector + SEL_ROW_SELECTED_INDICATOR + ".Visible", selectedLines.containsKey(row.id));
             bindRowEvent(eventBuilder, rowSelector, row);
         }
+        cacheRowIndices(rows);
         bindStaticEvents(eventBuilder);
         this.sendUpdate(b, eventBuilder, false);
     }
@@ -164,13 +182,65 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
         if (data.textFilter != null) {
             manager.onTextFilterChanged(this, data.textFilter);
         }
-        if (data.selectedLine != null) {
-            toggleSelectedLine(data.selectedLine);
-            updateSelectedLinesUI();
+        if (data.action != null) {
+            Set<String> changedIds = new HashSet<>();
+            long now = System.currentTimeMillis();
+            switch (data.action) {
+                case ACTION_SELECT_SINGLE -> {
+                    if (data.rowId == null) {
+                        break;
+                    }
+                    changedIds.addAll(selectedLines.keySet());
+                    selectedLines.clear();
+                    dragToggleActive = false;
+                    dragVisited.clear();
+                    selectedLines.put(data.rowId, data.rowText != null ? data.rowText : "");
+                    changedIds.add(data.rowId);
+                }
+                case ACTION_TOGGLE -> {
+                    if (data.rowId == null) {
+                        break;
+                    }
+                    if (dragToggleActive) {
+                        dragToggleActive = false;
+                        dragVisited.clear();
+                        lastRightClickAtMs = 0L;
+                        lastRightClickRowId = null;
+                        break;
+                    }
+                    if (isDoubleRightClick(now, data.rowId)) {
+                        dragToggleActive = !dragToggleActive;
+                        dragVisited.clear();
+                        dragVisited.add(data.rowId);
+                        lastRightClickAtMs = 0L;
+                        lastRightClickRowId = null;
+                        break;
+                    }
+                    if (toggleSelectedLine(data.rowId, data.rowText)) {
+                        changedIds.add(data.rowId);
+                    }
+                }
+                case ACTION_DRAG_ENTER -> {
+                    if (!dragToggleActive || data.rowId == null) {
+                        break;
+                    }
+                    if (dragVisited.add(data.rowId)) {
+                        if (toggleSelectedLine(data.rowId, data.rowText)) {
+                            changedIds.add(data.rowId);
+                        }
+                    }
+                }
+            }
+            if (!changedIds.isEmpty()) {
+                updateSelectedLinesUI(changedIds);
+            }
         }
         if (data.clearSelection != null) {
+            Set<String> changedIds = new HashSet<>(selectedLines.keySet());
             selectedLines.clear();
-            updateSelectedLinesUI();
+            dragToggleActive = false;
+            dragVisited.clear();
+            updateSelectedLinesUI(changedIds);
         }
     }
 
@@ -206,21 +276,65 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
         eventBuilder.addEventBinding(
                 CustomUIEventBindingType.Activating,
                 rowSelector,
-                new EventData().append(LogUIEventData.KEY_SELECTED_LINE, fullText),
+                rowEventData(ACTION_SELECT_SINGLE, row, fullText),
+                false
+        );
+        eventBuilder.addEventBinding(
+                CustomUIEventBindingType.RightClicking,
+                rowSelector,
+                rowEventData(ACTION_TOGGLE, row, fullText),
+                false
+        );
+        eventBuilder.addEventBinding(
+                CustomUIEventBindingType.MouseEntered,
+                rowSelector,
+                rowEventData(ACTION_DRAG_ENTER, row, fullText),
                 false
         );
     }
 
-    private void toggleSelectedLine(@Nonnull String line) {
-        if (!selectedLines.add(line)) {
-            selectedLines.remove(line);
+    private EventData rowEventData(@Nonnull String action, @Nonnull LogRow row, @Nonnull String fullText) {
+        return new EventData()
+                .append(LogUIEventData.KEY_ACTION, action)
+                .append(LogUIEventData.KEY_ROW_ID, row.id)
+                .append(LogUIEventData.KEY_ROW_TEXT, fullText);
+    }
+
+    private boolean toggleSelectedLine(@Nonnull String rowId, @Nullable String rowText) {
+        if (selectedLines.containsKey(rowId)) {
+            selectedLines.remove(rowId);
+            return true;
+        }
+        if (rowText == null) {
+            return false;
+        }
+        selectedLines.put(rowId, rowText);
+        return true;
+    }
+
+    private void updateSelectedLinesUI(@Nonnull java.util.Collection<String> rowIdsToUpdate) {
+        UICommandBuilder b = new UICommandBuilder();
+        b.set(SEL_SELECTED_LINE_INPUT + ".Value", buildSelectedLinesText());
+        updateSelectionIndicators(b, rowIdsToUpdate);
+        this.sendUpdate(b, null, false);
+    }
+
+    private void updateSelectionIndicators(@Nonnull UICommandBuilder b, @Nonnull java.util.Collection<String> rowIdsToUpdate) {
+        for (String rowId : rowIdsToUpdate) {
+            Integer index = rowIndexById.get(rowId);
+            if (index == null) {
+                continue;
+            }
+            String selector = SEL_LOG_BOX + "[" + index + "] ";
+            b.set(selector + SEL_ROW_SELECTED_INDICATOR + ".Visible", selectedLines.containsKey(rowId));
         }
     }
 
-    private void updateSelectedLinesUI() {
-        UICommandBuilder b = new UICommandBuilder();
-        b.set(SEL_SELECTED_LINE_INPUT + ".Value", buildSelectedLinesText());
-        this.sendUpdate(b, null, false);
+    private void cacheRowIndices(@Nonnull List<LogRow> rows) {
+        rowIndexById.clear();
+        for (int i = 0; i < rows.size(); i++) {
+            rowIndexById.put(rows.get(i).id, i);
+        }
     }
 
     private String buildSelectedLinesText() {
@@ -231,7 +345,7 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
         int count = 0;
         int limitLines = 200;
         int limitChars = 20000;
-        for (String line : selectedLines) {
+        for (String line : selectedLines.values()) {
             if (count > 0) {
                 sb.append('\n');
             }
@@ -245,23 +359,38 @@ public class LogUIPage extends InteractiveCustomUIPage<LogUIPage.LogUIEventData>
         return sb.toString();
     }
 
+    private boolean isDoubleRightClick(long now, @Nonnull String rowId) {
+        boolean isDouble = lastRightClickRowId != null
+                && lastRightClickRowId.equals(rowId)
+                && now - lastRightClickAtMs <= DOUBLE_RIGHT_CLICK_MS;
+        lastRightClickAtMs = now;
+        lastRightClickRowId = rowId;
+        return isDouble;
+    }
+
     static final class LogUIEventData {
         static final String KEY_LOGGER_FILTER = "@LoggerFilter";
         static final String KEY_MIN_LEVEL_FILTER = "@MinLevelFilter";
         static final String KEY_TEXT_FILTER = "@TextFilter";
-        static final String KEY_SELECTED_LINE = "SelectedLine";
+        static final String KEY_ACTION = "Action";
+        static final String KEY_ROW_ID = "RowId";
+        static final String KEY_ROW_TEXT = "RowText";
         static final String KEY_CLEAR_SELECTION = "ClearSelection";
         static final BuilderCodec<LogUIEventData> CODEC = BuilderCodec.builder(LogUIEventData.class, LogUIEventData::new)
                 .addField(new KeyedCodec<>(KEY_LOGGER_FILTER, BuilderCodec.STRING), (o, i) -> o.loggerFilter = i, o -> o.loggerFilter)
                 .addField(new KeyedCodec<>(KEY_MIN_LEVEL_FILTER, BuilderCodec.STRING), (o, i) -> o.minLevelFilter = i, o -> o.minLevelFilter)
                 .addField(new KeyedCodec<>(KEY_TEXT_FILTER, BuilderCodec.STRING), (o, i) -> o.textFilter = i, o -> o.textFilter)
-                .addField(new KeyedCodec<>(KEY_SELECTED_LINE, BuilderCodec.STRING), (o, i) -> o.selectedLine = i, o -> o.selectedLine)
+                .addField(new KeyedCodec<>(KEY_ACTION, BuilderCodec.STRING), (o, i) -> o.action = i, o -> o.action)
+                .addField(new KeyedCodec<>(KEY_ROW_ID, BuilderCodec.STRING), (o, i) -> o.rowId = i, o -> o.rowId)
+                .addField(new KeyedCodec<>(KEY_ROW_TEXT, BuilderCodec.STRING), (o, i) -> o.rowText = i, o -> o.rowText)
                 .addField(new KeyedCodec<>(KEY_CLEAR_SELECTION, BuilderCodec.STRING), (o, i) -> o.clearSelection = i, o -> o.clearSelection)
                 .build();
         private String loggerFilter;
         private String minLevelFilter;
         private String textFilter;
-        private String selectedLine;
+        private String action;
+        private String rowId;
+        private String rowText;
         private String clearSelection;
         private LogUIEventData() {}
     }
