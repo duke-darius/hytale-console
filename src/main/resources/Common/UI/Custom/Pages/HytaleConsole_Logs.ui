@@ -83,7 +83,7 @@ Group {
       AutoGrow: false;
       Padding: (Horizontal: 10, Vertical: 6);
       Anchor: (Left: 0, Right: 0, Height: 54);
-      PlaceholderText: "Left-click to select a single line. Right-click to add to selection, Double right-click and drag to select multiple";
+      PlaceholderText: "Left-click to select a single line. Right-click to add to selection. Double right-click and drag to select multiple.";
     }
   }
 
